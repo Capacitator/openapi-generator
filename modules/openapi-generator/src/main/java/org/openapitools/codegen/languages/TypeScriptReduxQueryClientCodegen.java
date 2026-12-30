@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * <p>Mustache templates are located in {@code src/main/resources/typescript-redux-query/}.
@@ -126,6 +127,24 @@ public class TypeScriptReduxQueryClientCodegen extends AbstractTypeScriptClientC
     }
 
     @Override
+    public CodegenModel fromModel(String name, Schema schema) {
+        CodegenModel model = super.fromModel(name, schema);
+        if (model.allParents == null && !model.allOf.isEmpty()) {
+            // Several parents with a discriminator are not set as parents, but their properties are missing in vars.
+            List<String> parents = ModelUtils.getAllParentsName(schema, ModelUtils.getSchemas(openAPI), false).stream()
+                    .map(this::toModelName)
+                    .filter(model.allOf::contains)
+                    .sorted() // same order as allOf
+                    .collect(Collectors.toList());
+            if (!parents.isEmpty()) {
+                model.allParents = parents;
+                parents.forEach(parent -> addImport(model, parent));
+            }
+        }
+        return model;
+    }
+
+    @Override
     public ModelsMap postProcessModels(ModelsMap objs) {
         List<ModelMap> models = postProcessModelsEnum(objs).getModels();
 
@@ -167,9 +186,21 @@ public class TypeScriptReduxQueryClientCodegen extends AbstractTypeScriptClientC
     @Override
     public Map<String, ModelsMap> postProcessAllModels(Map<String, ModelsMap> objs) {
         Map<String, ModelsMap> result = super.postProcessAllModels(objs);
+        Map<String, CodegenModel> allModels = getAllModels(result);
         for (ModelsMap entry : result.values()) {
             for (ModelMap model : entry.getModels()) {
                 CodegenModel codegenModel = model.getModel();
+                if (codegenModel.allParents != null) {
+                    // The interface extends its parents, so a property that they already have is not repeated: an own
+                    // enum or a date would not be assignable to the inherited type.
+                    for (String parent : codegenModel.allParents) {
+                        if (allModels.containsKey(parent)) {
+                            allModels.get(parent).allVars.forEach(inherited ->
+                                    codegenModel.vars.removeIf(own -> own.baseName.equals(inherited.baseName)));
+                        }
+                    }
+                    codegenModel.hasVars = !codegenModel.vars.isEmpty();
+                }
                 model.put("hasImports", codegenModel.imports.size() > 0);
             }
         }
