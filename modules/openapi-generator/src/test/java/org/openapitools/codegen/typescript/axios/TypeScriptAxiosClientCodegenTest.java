@@ -105,6 +105,38 @@ public class TypeScriptAxiosClientCodegenTest {
                 + (stringEnums ? "string" : "CatPetTypeEnum") + ";\n};");
     }
 
+    @DataProvider
+    public Object[][] separateModelsOptions() {
+        return new Object[][] {{false}, {true}};
+    }
+
+    @Test(dataProvider = "separateModelsOptions")
+    public void testWithoutPrefixEnumsKeepsNamesUnique(boolean separateModels) throws Exception {
+        final File output = Files.createTempDirectory("typescript_axios_without_prefix_enums_").toFile();
+        output.deleteOnExit();
+        final CodegenConfigurator configurator = new CodegenConfigurator()
+                .setGeneratorName("typescript-axios")
+                .setInputSpec("src/test/resources/3_0/typescript-axios/without-prefix-enums.yaml")
+                .setOutputDir(output.getAbsolutePath().replace("\\", "/"))
+                .addAdditionalProperty("withoutPrefixEnums", true)
+                .addAdditionalProperty("withSeparateModelsAndApi", separateModels)
+                .addAdditionalProperty("apiPackage", "api")
+                .addAdditionalProperty("modelPackage", "model");
+        new DefaultGenerator().opts(configurator.toClientOptInput()).generate().forEach(File::deleteOnExit);
+
+        // Two models have a status enum, and LevelEnum is also the name of a model.
+        assertThat(output.toPath().resolve(separateModels ? "model/user.ts" : "api.ts")).content()
+                .contains("'status'?: UserStatusEnum;", "export const UserStatusEnum = {")
+                .contains("'level'?: UserLevelEnum;", "export const UserLevelEnum = {")
+                .contains("'user_status'?: UserUserStatusEnum;", "export const UserUserStatusEnum = {")
+                .contains("'role'?: RoleEnum;", "export const RoleEnum = {");
+        // The union Entry has the same enums, but does not declare them. SizeEnum is a plain string and not rendered.
+        assertThat(output.toPath().resolve(separateModels ? "model/category.ts" : "api.ts")).content()
+                .contains("'status'?: CategoryStatusEnum;", "export const CategoryStatusEnum = {")
+                .contains("'colors'?: Array<ColorsEnum>;", "export const ColorsEnum = {")
+                .contains("'size'?: SizeEnum;", "export const SizeEnum = {");
+    }
+
     @Test
     public void testToEnumVarNameOriginalNamingType() {
         codegen.additionalProperties().put(CodegenConstants.ENUM_PROPERTY_NAMING, CodegenConstants.ENUM_PROPERTY_NAMING_TYPE.original.name());

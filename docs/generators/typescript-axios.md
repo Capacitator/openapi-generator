@@ -49,7 +49,7 @@ These options may be applied as additional-properties (cli) or configOptions (pl
 |withInterfaces|Setting this property to true will generate interfaces next to the default class implementations.| |false|
 |withNodeImports|Setting this property to true adds imports for NodeJS| |false|
 |withSeparateModelsAndApi|Put the model and api in separate folders and in separate classes. This requires in addition a value for 'apiPackage' and 'modelPackage'| |false|
-|withoutPrefixEnums|Don't prefix enum names with class names| |false|
+|withoutPrefixEnums|Don't prefix enum names with class names, unless a name would not be unique| |false|
 
 ## IMPORT MAPPING
 

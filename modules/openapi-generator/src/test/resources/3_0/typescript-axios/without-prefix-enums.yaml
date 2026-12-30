@@ -1,0 +1,30 @@
+openapi: 3.0.3
+info: {title: enum names without prefix, version: 1.0.0}
+paths: {}
+components:
+  schemas:
+    User:
+      required: [type]
+      properties:
+        type: {type: string}
+        status: {type: string, enum: [active, suspended]}
+        role: {type: string, enum: [admin, guest]}
+        level: {type: string, enum: [low, high]}
+        user_status: {type: string, enum: [online, offline]}
+        size: {$ref: '#/components/schemas/SizeEnum'}
+    Category:
+      required: [type]
+      properties:
+        type: {type: string}
+        status: {type: string, enum: [draft, deleted]}
+        colors:
+          type: array
+          items: {type: string, enum: [red, green]}
+        size: {type: string, enum: [s, m]}
+    SizeEnum: {type: string}
+    LevelEnum: {type: string, enum: [one, two]}
+    Entry:
+      oneOf:
+        - $ref: '#/components/schemas/User'
+        - $ref: '#/components/schemas/Category'
+      discriminator: {propertyName: type}

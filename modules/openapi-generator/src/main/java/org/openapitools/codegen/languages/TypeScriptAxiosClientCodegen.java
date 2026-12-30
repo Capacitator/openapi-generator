@@ -34,13 +34,17 @@ import org.openapitools.codegen.utils.ModelUtils;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * <p>Mustache templates are located in {@code src/main/resources/typescript-axios/}.
@@ -103,7 +107,7 @@ public class TypeScriptAxiosClientCodegen extends AbstractTypeScriptClientCodege
         this.cliOptions.add(new CliOption(SEPARATE_MODELS_AND_API, "Put the model and api in separate folders and in separate classes. This requires in addition a value for 'apiPackage' and 'modelPackage'", SchemaTypeUtil.BOOLEAN_TYPE).defaultValue(Boolean.FALSE.toString()));
         this.cliOptions.add(new CliOption(CodegenConstants.MODEL_PACKAGE, CodegenConstants.MODEL_PACKAGE_DESC));
         this.cliOptions.add(new CliOption(CodegenConstants.API_PACKAGE, CodegenConstants.API_PACKAGE_DESC));
-        this.cliOptions.add(new CliOption(WITHOUT_PREFIX_ENUMS, "Don't prefix enum names with class names", SchemaTypeUtil.BOOLEAN_TYPE).defaultValue(Boolean.FALSE.toString()));
+        this.cliOptions.add(new CliOption(WITHOUT_PREFIX_ENUMS, "Don't prefix enum names with class names, unless a name would not be unique", SchemaTypeUtil.BOOLEAN_TYPE).defaultValue(Boolean.FALSE.toString()));
         this.cliOptions.add(new CliOption(USE_SINGLE_REQUEST_PARAMETER, "Setting this property to true will generate functions with a single argument containing all API endpoint parameters instead of one argument per parameter.", SchemaTypeUtil.BOOLEAN_TYPE).defaultValue(Boolean.FALSE.toString()));
         this.cliOptions.add(new CliOption(WITH_NODE_IMPORTS, "Setting this property to true adds imports for NodeJS", SchemaTypeUtil.BOOLEAN_TYPE).defaultValue(Boolean.FALSE.toString()));
         this.cliOptions.add(new CliOption(STRING_ENUMS, STRING_ENUMS_DESC).defaultValue(String.valueOf(this.stringEnums)));
@@ -317,9 +321,66 @@ public class TypeScriptAxiosClientCodegen extends AbstractTypeScriptClientCodege
                 }
             }
         }
+        if (additionalProperties.containsKey(WITHOUT_PREFIX_ENUMS) && convertPropertyToBoolean(WITHOUT_PREFIX_ENUMS)) {
+            prefixDuplicateEnums(allModels.values());
+        }
         return result;
     }
 
+    /**
+     * Without a prefix the enums of different models can get the same name, or the name of a model. Those enums
+     * get the model name as prefix, all others are left as they are.
+     */
+    private void prefixDuplicateEnums(Collection<CodegenModel> models) {
+        Set<CodegenProperty> prefixed = Collections.newSetFromMap(new IdentityHashMap<>());
+        boolean changed;
+        do {
+            changed = false;
+            // Two properties of one model with the same enum name are no reason for a prefix, as both would get the same.
+            Map<String, Set<String>> declaredBy = new HashMap<>();
+            for (CodegenModel model : models) {
+                if (!model.isAlias) { // aliases are not rendered
+                    declaredBy.computeIfAbsent(model.classname, name -> new HashSet<>()).add("");
+                }
+                for (CodegenProperty property : getRenderedEnums(model)) {
+                    declaredBy.computeIfAbsent(property.enumName, name -> new HashSet<>())
+                            .add(prefixed.contains(property) ? "prefixed " + model.classname : model.classname);
+                }
+            }
+            // A new name can be the same as another one, so repeat until all are unique.
+            for (CodegenModel model : models) {
+                for (CodegenProperty property : getRenderedEnums(model)) {
+                    if (declaredBy.get(property.enumName).size() > 1 && prefixed.add(property)) {
+                        prefixEnum(model, property);
+                        changed = true;
+                    }
+                }
+            }
+        } while (changed);
+    }
+
+    /**
+     * The enums that the templates declare for a model. The vars also contain the properties of union members and,
+     * for separate models, of the models referenced in allOf.
+     */
+    @SuppressWarnings("unchecked")
+    private List<CodegenProperty> getRenderedEnums(CodegenModel model) {
+        Collection<CodegenProperty> properties = model.vars;
+        boolean separateModels = Boolean.parseBoolean(String.valueOf(additionalProperties.get(SEPARATE_MODELS_AND_API)));
+        if (model.isEnum) {
+            properties = List.of();
+        } else if (!model.oneOf.isEmpty() || separateModels && !model.allOf.isEmpty()) {
+            Map<?, ?> extension = (Map<?, ?>) model.vendorExtensions.get(
+                    model.oneOf.isEmpty() ? "x-all-of-own-properties" : "x-one-of-sibling-properties");
+            properties = extension == null ? List.of() : (Collection<CodegenProperty>) extension.get("vars");
+        }
+        return properties.stream().filter(property -> property.isEnum).collect(Collectors.toList());
+    }
+
+    private static void prefixEnum(CodegenModel model, CodegenProperty property) {
+        property.datatypeWithEnum = property.datatypeWithEnum.replace(property.enumName, model.classname + property.enumName);
+        property.enumName = model.classname + property.enumName;
+    }
 
     @Override
     public CodegenModel fromModel(String name, Schema schema) {
@@ -451,15 +512,13 @@ public class TypeScriptAxiosClientCodegen extends AbstractTypeScriptClientCodege
                 // name enum with model name, e.g. StatusEnum => PetStatusEnum
                 for (CodegenProperty var : cm.vars) {
                     if (Boolean.TRUE.equals(var.isEnum)) {
-                        var.datatypeWithEnum = var.datatypeWithEnum.replace(var.enumName, cm.classname + var.enumName);
-                        var.enumName = var.enumName.replace(var.enumName, cm.classname + var.enumName);
+                        prefixEnum(cm, var);
                     }
                 }
                 if (cm.parent != null) {
                     for (CodegenProperty var : cm.allVars) {
                         if (Boolean.TRUE.equals(var.isEnum)) {
-                            var.datatypeWithEnum = var.datatypeWithEnum.replace(var.enumName, cm.classname + var.enumName);
-                            var.enumName = var.enumName.replace(var.enumName, cm.classname + var.enumName);
+                            prefixEnum(cm, var);
                         }
                     }
                 }
